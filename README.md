@@ -36,3 +36,7 @@ They follow Slippi's rule: a combo goes on until 45 frames after the last hitstu
 - `src/slp.py` reads replays and their Gecko codes, `src/combos.py` finds combos, `src/film.py` runs Dolphin and ffmpeg, and `src/app.py` is the window.
 - Playback Dolphin has to be set just so to record every frame, in the right shape. The reasons are in the comments in `src/film.py`.
 - Its spectator server is off in the copies. It listens on the network, and Windows asks about the firewall for each new copy that does.
+
+## License
+
+[MIT](LICENSE)
