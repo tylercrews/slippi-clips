@@ -1,7 +1,8 @@
-"""Finds each player's best combos in a replay.
+"""Finds each player's best combos in a replay, and each team's.
 
 A combo is the same as Slippi's own: it goes on while whoever's being hit is in hitstun, grabbed, down, teching, on the ledge
-or dying, and ends 45 frames after the last of those, or when they lose the stock.
+or dying, and ends 45 frames after the last of those, or when they lose the stock. A team's is one that both teammates hit in.
+Hits on a teammate don't count for either.
 """
 from dataclasses import dataclass, field
 import struct
@@ -19,12 +20,13 @@ MOVES = {2: 'jab', 3: 'jab', 4: 'jab', 5: 'jab', 6: 'dash attack', 7: 'ftilt', 8
 
 @dataclass
 class Combo:
-    player: int  # The ports of who did it and who it was done to.
-    victim: int
+    side: int  # The port of who did it, or the team that did.
+    victim: int  # The port of who it was done to.
     start: int  # The first hit's frame, and the last thing's.
     end: int
     damage: float = 0
     moves: list = field(default_factory=list)  # What landed, in order. A move that hits a few times is only here once.
+    by: list = field(default_factory=list)  # The port that landed each.
     kill: bool = False
 
     @property
@@ -68,11 +70,17 @@ def read_frames(data):
     return ports
 
 
-def find(data):
-    """Every combo in a replay, in order."""
-    ports, found = read_frames(data), []
+def find(data, players):
+    """Every combo in a replay, in order, and every team's: (players' combos, teams' combos)."""
+    ports, teams = read_frames(data), {p.port: p.team for p in players}
+    whole = _find(ports, teams, lambda port: teams.get(port)) if any(team is not None for team in teams.values()) else []
+    return _find(ports, teams, lambda port: port), [c for c in whole if len(set(c.by)) > 1]
+
+
+def _find(ports, teams, side_of):
+    found = []
     for victim, frames in ports.items():
-        others = [port for port in ports if port != victim]
+        others = [port for port in ports if port != victim and (teams.get(port) is None or teams[port] != teams.get(victim))]
         going, before, clear, swing = None, None, 0, None
         for frame in sorted(frames):
             state, percent, _, by, stocks, _ = now = frames[frame]
@@ -81,19 +89,22 @@ def find(data):
                 continue
             died = stocks < before[4]
             gained = percent - before[1]
-            who = by if by in others else others[0] if len(others) == 1 else None
+            who = by if by in others else None
+            if who is None and len(others) == 1 and (by == victim or by not in ports):  # Not known, but not a teammate.
+                who, = others
             if gained > 0 and who is not None and _hurt(state):
-                if going and going.player != who:  # Someone else took over, in teams.
+                if going and going.side != side_of(who):  # Someone else took over.
                     found.append(going)
                     going = None
                 if not going:
-                    going = Combo(who, victim, frame, frame)
+                    going = Combo(side_of(who), victim, frame, frame)
                 going.damage += gained
                 going.end = frame
                 _, _, attack, _, _, action = ports[who].get(frame, (0,) * 6)
-                if not going.moves or swing != (attack, action):
+                if not going.moves or swing != (who, attack, action):
                     going.moves.append(MOVES.get(attack, 'other'))
-                swing = attack, action
+                    going.by.append(who)
+                swing = who, attack, action
             if going:
                 clear = 0 if _held(state) else clear + 1
                 if died:
@@ -107,19 +118,23 @@ def find(data):
     return sorted(found, key=lambda c: c.start)
 
 
-def best(found, port, most=12):
-    """A player's best ones, best first: two moves or more, and either a kill or real damage."""
-    mine = [c for c in found if c.player == port and len(c.moves) > 1 and (c.kill or c.damage >= 25)]
+def best(found, side, most=12):
+    """A player's or a team's best ones, best first: two moves or more, and either a kill or real damage."""
+    mine = [c for c in found if c.side == side and len(c.moves) > 1 and (c.kill or c.damage >= 25)]
     return sorted(mine, key=lambda c: -c.score)[:most]
 
 
-def describe(combo, most=5):
-    """Its moves, like uthrow → uair ×2 → bair."""
+def describe(combo, most=5, names=None):
+    """Its moves, like uthrow → uair ×2 → bair. With names by port, a team's also say whose: Fox uthrow → Marth fair ×2."""
     runs = []
-    for move in combo.moves:
-        if runs and runs[-1][0] == move:
-            runs[-1][1] += 1
+    for move, port in zip(combo.moves, combo.by):
+        if runs and runs[-1][:2] == [move, port]:
+            runs[-1][2] += 1
         else:
-            runs.append([move, 1])
-    names = [move if count == 1 else f'{move} ×{count}' for move, count in runs]
-    return ' → '.join(names if len(names) <= most else [*names[:most - 2], '…', names[-1]])
+            runs.append([move, port, 1])
+    said, last = [], None
+    for move, port, count in runs:
+        who = f'{names[port]} ' if names and port != last else ''
+        said.append(f'{who}{move}' + (f' ×{count}' if count > 1 else ''))
+        last = port
+    return ' → '.join(said if len(said) <= most else [*said[:most - 2], '…', said[-1]])

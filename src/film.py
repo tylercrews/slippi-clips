@@ -124,19 +124,49 @@ def _widescreen(source):
     return '$Clip Widescreen\n' + ''.join(f'{lines[i:i + 8]} {lines[i + 8:i + 16]}\n' for i in range(0, len(lines), 16))
 
 
-def _hide(process):
-    """Moves a Dolphin's window off the screen, without taking focus. It stops drawing if it's minimized, and puts itself
-    back on the screen if its settings say to start off it."""
-    user = ctypes.windll.user32
+def _windows(process):
+    """A program's visible windows."""
+    user, found = ctypes.windll.user32, []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     def each(window, _):
         owner = ctypes.c_ulong()
         user.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(owner))
         if owner.value == process.pid and user.IsWindowVisible(ctypes.c_void_p(window)):
-            user.SetWindowPos(ctypes.c_void_p(window), None, -6000, 0, 0, 0, 0x0001 | 0x0004 | 0x0010)  # Same size, order and focus.
+            found.append(window)
         return True
     user.EnumWindows(each, None)
+    return found
+
+
+def _hide(process):
+    """Moves a Dolphin's window off the screen, without taking focus. It stops drawing if it's minimized, and puts itself
+    back on the screen if its settings say to start off it."""
+    for window in _windows(process):  # The same size, order and focus.
+        ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(window), None, -6000, 0, 0, 0, 0x0001 | 0x0004 | 0x0010)
+
+
+def _ask(window, message, first=0, second=0):
+    """Sends a window a message and gives its answer, or None if it's not answering."""
+    send, answer = ctypes.windll.user32.SendMessageTimeoutW, ctypes.c_ssize_t()
+    send.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    return answer.value if send(window, message, first, second, 2, 1000, ctypes.byref(answer)) else None
+
+
+def _seek_bar(process):
+    """The replay's seek bar in a Dolphin's window, or None. Its values are the replay's frames."""
+    user, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(window, _):
+        name = ctypes.create_unicode_buffer(40)
+        user.GetClassNameW(ctypes.c_void_p(window), name, 40)
+        if name.value == 'msctls_trackbar32' and user.IsWindowVisible(ctypes.c_void_p(window)):
+            found.append(window)
+        return True
+    for window in _windows(process):
+        user.EnumChildWindows(ctypes.c_void_p(window), each, None)
+    return next((bar for bar in found if (_ask(bar, 0x0401) or 0) < 0), None)  # TBM_GETRANGEMIN: before GO!.
 
 
 class Player:
@@ -174,6 +204,27 @@ class Player:
         frames = re.findall(rb'\[CURRENT_FRAME\] (-?\d+)\s', tail)
         return int(frames[-1]) if frames else None, b'[NO_GAME]' in tail, b'STACK TRACE' in tail
 
+    def seek(self, frame):
+        """Goes to a frame with Dolphin's seek bar, and gives whether there was one to use.
+
+        Starting the replay there instead leaves no way to rewind past it. The bar only goes somewhere when the mouse lets go
+        of it, and then to the last place it was dragged to, so it's sent a press, a drag to the frame and a release."""
+        bar = _seek_bar(self.process)
+        if bar is None:
+            return False
+        user = ctypes.windll.user32
+        user.GetParent.restype = ctypes.c_void_p
+        size = (ctypes.c_long * 4)()
+        user.GetClientRect(ctypes.c_void_p(bar), size)
+        low, high = _ask(bar, 0x0401) or 0, _ask(bar, 0x0402) or 1
+        spot = round(size[2] * (frame - low) / max(1, high - low)) | size[3] // 2 << 16
+        user.PostMessageW(ctypes.c_void_p(bar), 0x0201, 1, spot)  # WM_LBUTTONDOWN
+        time.sleep(.05)
+        _ask(bar, 0x0405, 1, frame)  # TBM_SETPOS
+        _ask(user.GetParent(ctypes.c_void_p(bar)), 0x0114, 5 | frame << 16, bar)  # WM_HSCROLL, SB_THUMBTRACK
+        user.PostMessageW(ctypes.c_void_p(bar), 0x0202, 0, spot)  # WM_LBUTTONUP
+        return True
+
     def running(self):
         return self.process.poll() is None
 
@@ -183,9 +234,8 @@ class Player:
             self.process.wait(10)
 
 
-def watch(replay, start=0, extra=b''):
-    """Opens a replay at a frame, or with its countdown if that's the start of the game."""
-    return Player('watch', WATCHING, replay, start if start > 0 else slp.FIRST_FRAME, extra=extra)
+def watch(replay, extra=b''):
+    return Player('watch', WATCHING, replay, extra=extra)
 
 
 def _run(command, cancelled):

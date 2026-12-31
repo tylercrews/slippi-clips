@@ -108,18 +108,37 @@ class Combos(unittest.TestCase):
         posts = []
         for frame, ((state, percent, stocks), (doing, attack, age)) in enumerate(zip(victim, attacker)):
             posts += [post(frame, 0, doing, 0, attack, 6, 4, age), post(frame, 1, state, percent, 0, 0, stocks, 0)]
-        return combos.find(replay(posts=posts))
+        return combos.find(replay(posts=posts), [])[0]
 
     def test_moves_and_kill(self):
         victim = [(14, 0, 4)] + [(75, 10, 4)] * 5 + [(75, 13, 4)] * 5 + [(75, 23, 4)] * 5 + [(0, 23, 3)] * 5
         attacker = [(68, 0, 0)] + [(68, 16, i) for i in range(10)] + [(68, 16, i) for i in range(10)]
         combo, = self.play(victim, attacker)
-        self.assertEqual((combo.player, combo.victim, combo.start, combo.end, combo.damage, combo.kill), (0, 1, 1, 16, 23, True))
+        self.assertEqual((combo.side, combo.victim, combo.start, combo.end, combo.damage, combo.kill), (0, 1, 1, 16, 23, True))
         self.assertEqual(combo.moves, ['uair', 'uair'])  # The first hit twice, and the second was another swing.
         self.assertEqual(combos.describe(combo), 'uair ×2')
         self.assertEqual(combo.clip(1000), (0, 136))
         self.assertEqual(combos.best([combo], 0), [combo])
         self.assertEqual(combos.best([combo], 1), [])
+
+    def test_team(self):
+        """Ports 0 and 1 are a team, and 2 is hit by one then the other. Then 1 is hit by 0, their own teammate."""
+        def swing(by, attack):
+            return [(75, by, attack)] * 10
+        script = [(14, 6, 0)] + swing(0, 14) + swing(1, 15) + swing(0, 16)
+        posts, percent = [], 0
+        for frame, (state, by, attack) in enumerate(script):
+            percent += 10 if attack and script[frame - 1][2] != attack else 0
+            posts += [post(frame, port, 65 + (port == by), 0, attack if port == by else 0, 6, 4, frame % 10) for port in (0, 1)]
+            posts.append(post(frame, 2, state, percent, 0, by, 4, 0))
+        posts += [post(frame, 1, 75, 40, 0, 0, 4, 0) for frame in range(len(script), len(script) + 5)]
+        players = [slp.Player(port, '', '', '', team) for port, team in ((0, 0), (1, 0), (2, 1))]
+        solo, team = combos.find(replay(posts=posts), players)
+        self.assertEqual([(c.side, c.moves) for c in solo], [(0, ['fair']), (1, ['bair']), (0, ['uair'])])
+        whole, = team
+        self.assertEqual((whole.side, whole.victim, whole.by, whole.damage), (0, 2, [0, 1, 0], 30))
+        self.assertEqual(combos.describe(whole, names={0: 'Fox', 1: 'Marth'}), 'Fox fair → Marth bair → Fox uair')
+        self.assertEqual(combos.best(team, 0), [whole])
 
     def test_ends_after_45_frames(self):
         for wait, count in ((45, 1), (46, 2)):

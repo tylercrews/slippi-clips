@@ -20,6 +20,7 @@ COLORS = ('Black Red White Green Blue', 'Black Red Blue Green', 'Red Blue Green'
           'Red Blue Green Yellow', 'Pink Black Green Purple', 'Red Blue Yellow Pink Cyan', 'Red Blue Green White',
           'Red Blue Green White', 'Red Blue Green', 'Red Blue White Black', 'Red Blue Green Black', 'Red Blue Green Yellow',
           'Red Blue Green', 'Red Blue Green Purple')
+TEAMS = ('Red', 'Blue', 'Green')
 STAGES = {2: 'Fountain of Dreams', 3: 'Pokémon Stadium', 4: "Peach's Castle", 5: 'Kongo Jungle', 6: 'Brinstar', 7: 'Corneria',
           8: "Yoshi's Story", 9: 'Onett', 10: 'Mute City', 11: 'Rainbow Cruise', 12: 'Jungle Japes', 13: 'Great Bay',
           14: 'Hyrule Temple', 15: 'Brinstar Depths', 16: "Yoshi's Island", 17: 'Green Greens', 18: 'Fourside',
@@ -34,6 +35,7 @@ class Player:
     name: str
     character: str
     color: str
+    team: int | None = None  # In TEAMS, or None if it isn't a team game.
 
 
 @dataclass
@@ -86,7 +88,8 @@ def read_info(path):
         known = character < len(CHARACTERS)
         colors = ['Default', *COLORS[character].split()] if known else []
         players.append(Player(port, name or ('CPU' if kind == 1 else 'No tag'), CHARACTERS[character] if known else '?',
-                              colors[costume] if costume < len(colors) else '?'))
+                              colors[costume] if costume < len(colors) else '?',
+                              game[0x6E + 0x24 * port] if game[0xD] and game[0x6E + 0x24 * port] < len(TEAMS) else None))
     stage, = struct.unpack_from('>H', game, 0x13)
     limit, = struct.unpack_from('>I', game, 0x15)
     found = re.search(rb'lastFramel(....)', tail, re.S)

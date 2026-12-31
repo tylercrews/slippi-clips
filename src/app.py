@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import traceback
 
@@ -63,6 +64,7 @@ class App:
     def __init__(self, root):
         self.root, self.settings, self.news = root, load_settings(), queue.Queue()
         self.infos, self.info, self.player = {}, None, None
+        self.going = None  # Where an opened replay is still on its way to: (frame, when it was sent, from where, tries).
         self.busy, self.stop, self.saved = False, threading.Event(), []
         self.folder = Path(self.settings.get('folder') or default_folder())
         root.title('Slippi Clips')
@@ -106,7 +108,7 @@ class App:
         self.list.bind('<<TreeviewSelect>>', lambda _: self.picked())
         self.list.bind('<Double-1>', lambda _: self.watch())
 
-        self.columns = ttk.Frame(self.root, padding=(12, 8, 12, 0))  # A column of combos for each player.
+        self.columns = ttk.Frame(self.root, padding=(12, 8, 12, 0))  # A column of combos for each player, and team.
         self.columns.grid(row=2, sticky='nsew')
         self.columns.rowconfigure(0, weight=1)
         self.say('Pick a replay to see its best combos.')
@@ -197,15 +199,13 @@ class App:
         """In place of the columns."""
         for child in self.columns.winfo_children():
             child.destroy()
-        for column in range(4):
-            self.columns.columnconfigure(column, weight=0, uniform='')
         self.columns.columnconfigure(0, weight=1)
         ttk.Label(self.columns, text=text, foreground='#555').grid(sticky='w')
 
     def read_combos(self, info):
         """On its own thread."""
         try:
-            found = combos.find(info.path.read_bytes())
+            found = combos.find(info.path.read_bytes(), info.players)
         except (OSError, ValueError, IndexError, KeyError, slp.struct.error):
             found = None
         self.news.put(('combos', (info, found)))
@@ -219,52 +219,81 @@ class App:
         self.say('')
         self.columns.winfo_children()[0].destroy()
         self.trees = []
+        solo, together = found
+        teams = {}
+        for player in info.players:
+            if player.team is not None:
+                teams.setdefault(player.team, []).append(player)
+        teams = {team: players for team, players in sorted(teams.items()) if len(players) > 1}
+
+        row = ttk.Frame(self.columns)
+        row.grid(row=0, column=0, sticky='nsew')
+        row.rowconfigure(0, weight=1)
         for column, player in enumerate(info.players):
-            self.columns.columnconfigure(column, weight=1, uniform='players')
-            box = ttk.Frame(self.columns)
-            box.grid(row=0, column=column, sticky='nsew', padx=(0 if column == 0 else 8, 0))
-            box.columnconfigure(0, weight=1)
-            box.rowconfigure(2, weight=1)
-            ttk.Label(box, text=f'P{player.port + 1}  {player.name}', font=('Segoe UI', 11, 'bold')).grid(sticky='w')
-            looks = ttk.Frame(box)
-            looks.grid(sticky='w', pady=(0, 4))
-            swatch = SWATCHES.get(player.color)
-            if swatch:
-                side = round(12 * self.scale)
-                tk.Frame(looks, width=side, height=side, bg=swatch, highlightthickness=1, highlightbackground='#888').grid(padx=(0, 5))
-            ttk.Label(looks, text=f'{player.character}, {player.color}').grid(row=0, column=1)
-            tree = ttk.Treeview(box, columns=('time', 'damage', 'moves'), show='headings', selectmode='browse', height=6)
-            for key, name, width in (('time', 'Time', 44), ('damage', 'Damage', 74), ('moves', 'Combo', 150)):
-                tree.heading(key, text=name, anchor='w')
-                tree.column(key, width=round(width * self.scale), stretch=key == 'moves')
-            tree.grid(row=2, column=0, sticky='nsew')
-            bar = ttk.Scrollbar(box, command=tree.yview)
-            bar.grid(row=2, column=1, sticky='ns')
-            tree.configure(yscrollcommand=bar.set)
-            mine = combos.best(found, player.port)
-            for i, combo in enumerate(mine):
-                tree.insert('', 'end', iid=str(i), values=(slp.clock(combo.start, info.limit)[:-2],
-                                                           f'{combo.damage:.0f}%' + (' KO' if combo.kill else ''), combos.describe(combo)))
-            if not mine:
-                tree.insert('', 'end', iid='none', values=('', '', 'No big combos'))
-            tree.bind('<<TreeviewSelect>>', lambda _, t=tree, m=mine, p=player: self.pick_combo(t, m, p))
-            self.trees.append(tree)
+            mine = [(combo, combos.describe(combo)) for combo in combos.best(solo, player.port)]
+            self.add_column(row, column, f'P{player.port + 1}  {player.name}', player.color, f'{player.character}, {player.color}',
+                            mine, f'{player.name} {player.character}', 4 if teams else 6)
+        self.columns.rowconfigure(1, weight=1 if teams else 0)
+        if teams:
+            row = ttk.Frame(self.columns)
+            row.grid(row=1, column=0, sticky='nsew', pady=(8, 0))
+            row.rowconfigure(0, weight=1)
+        for column, (team, players) in enumerate(teams.items()):
+            characters = [p.character for p in players]
+            names = {p.port: p.character if characters.count(p.character) == 1 else p.name for p in players}
+            mine = [(combo, combos.describe(combo, 7, names)) for combo in combos.best(together, team)]
+            color = slp.TEAMS[team]
+            self.add_column(row, column, f'{color} team combos', color, ' + '.join(p.name for p in players), mine,
+                            ' + '.join(names.values()), 4)
         self.root.update_idletasks()
         if self.list.exists(str(info.path)):
             self.list.see(str(info.path))  # The list may have gotten shorter.
 
-    def pick_combo(self, tree, mine, player):
+    def add_column(self, row, column, title, color, detail, mine, who, height):
+        """A column of combos: mine is [(combo, its moves)], and who's for the clip's name."""
+        row.columnconfigure(column, weight=1, uniform='columns')
+        box = ttk.Frame(row)
+        box.grid(row=0, column=column, sticky='nsew', padx=(0 if column == 0 else 8, 0))
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(1, weight=1)
+        head = ttk.Frame(box)
+        head.grid(sticky='w', pady=(0, 3))
+        head.columnconfigure(1, weight=1)
+        ttk.Label(head, text=title, font=('Segoe UI', 11, 'bold')).grid(row=0, column=0, columnspan=2, sticky='w')
+        swatch = SWATCHES.get(color)
+        if swatch:
+            side = round(12 * self.scale)
+            tk.Frame(head, width=side, height=side, bg=swatch, highlightthickness=1, highlightbackground='#888').grid(
+                row=1, column=0, padx=(0, 5))
+        ttk.Label(head, text=detail).grid(row=1, column=1, sticky='w')
+        tree = ttk.Treeview(box, columns=('time', 'damage', 'moves'), show='headings', selectmode='browse', height=height)
+        for key, name, width in (('time', 'Time', 44), ('damage', 'Damage', 74), ('moves', 'Combo', 110)):
+            tree.heading(key, text=name, anchor='w')
+            tree.column(key, width=round(width * self.scale), stretch=key == 'moves')
+        tree.grid(row=1, column=0, sticky='nsew')
+        bar = ttk.Scrollbar(box, command=tree.yview)
+        bar.grid(row=1, column=1, sticky='ns')
+        tree.configure(yscrollcommand=bar.set)
+        for i, (combo, moves) in enumerate(mine):
+            tree.insert('', 'end', iid=str(i), values=(slp.clock(combo.start, self.info.limit)[:-2],
+                                                       f'{combo.damage:.0f}%' + (' KO' if combo.kill else ''), moves))
+        if not mine:
+            tree.insert('', 'end', iid='none', values=('', '', 'No big combos'))
+        tree.bind('<<TreeviewSelect>>', lambda _: self.pick_combo(tree, mine, who))
+        self.trees.append(tree)
+
+    def pick_combo(self, tree, mine, who):
         chosen = tree.selection()
         if not chosen or chosen[0] == 'none':
             return
         for other in self.trees:
             if other is not tree:
                 other.selection_remove(*other.selection())
-        combo = mine[int(chosen[0])]
+        combo, _ = mine[int(chosen[0])]
         for value, frame in zip(self.times, combo.clip(self.info.last)):
             value.set(slp.clock(frame, self.info.limit))
         victim = next((p.character for p in self.info.players if p.port == combo.victim), '')
-        self.name.set(self.clean(f'{player.name} {player.character} {combo.damage:.0f}%{" KO" if combo.kill else ""} on {victim}'))
+        self.name.set(self.clean(f'{who} {combo.damage:.0f}%{" KO" if combo.kill else ""} on {victim}'))
 
     @staticmethod
     def clean(name):
@@ -380,12 +409,29 @@ class App:
             return
         try:
             start = min(slp.frame_at(self.times[0].get(), self.info.limit), max(0, self.info.last - 60))
-            self.player = film.watch(self.info.path, start, self.extra())
+            self.player = film.watch(self.info.path, self.extra())
         except (film.Problem, OSError, ValueError) as why:
             messagebox.showerror('Slippi Clips', str(why))
             return
         self.watch_button['text'] = 'Close replay'
-        self.status['text'] = f'Skipping ahead to {slp.clock(start, self.info.limit)}…' if start > 0 else 'Opening the replay…'
+        self.going = (start, 0, 0, 0) if start > 0 else None
+        self.status['text'] = 'Opening the replay…'
+
+    def arrived(self, frame):
+        """Gets a replay that just opened to the start that was picked, and gives whether it's there."""
+        if self.going is None:
+            return True
+        start, sent, origin, tries = self.going
+        waited = time.monotonic() - sent
+        if frame >= start or tries and waited > 120:
+            self.going = None
+        elif not tries or waited > 6 and frame - origin < 600:  # It's still just playing, so the bar didn't take it.
+            if tries < 3 and self.player.seek(start):
+                self.going = start, time.monotonic(), frame, tries + 1
+            elif tries == 3 or frame > 300:  # The bar isn't ready until a bit after the first frame.
+                self.going = None
+                messagebox.showinfo('Slippi Clips', "I couldn't skip ahead. Use the seek bar at the bottom of Dolphin's window.")
+        return self.going is None
 
     def mark(self, row):
         frame = self.player.look()[0] if self.player else None
@@ -395,7 +441,7 @@ class App:
     def close_player(self):
         if self.player:
             self.player.close()
-        self.player = None
+        self.player = self.going = None
         self.watch_button['text'] = 'Watch'
         for mark in self.marks:
             mark['state'] = 'disabled'
@@ -482,6 +528,8 @@ class App:
             elif crashed:
                 self.close_player()
                 self.status['text'] = 'The game crashed playing this replay.'
+            elif frame is not None and not self.arrived(frame):
+                self.status['text'] = f'Skipping ahead to {slp.clock(self.going[0], self.info.limit)}…'
             elif frame is not None:
                 for mark in self.marks:
                     mark['state'] = 'normal'
