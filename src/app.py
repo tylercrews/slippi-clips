@@ -352,12 +352,13 @@ class App:
         if not self.info or self.busy:
             return
         try:
-            self.player = film.watch(self.info.path, self.extra())
+            start = min(slp.frame_at(self.times[0].get(), self.info.limit), max(0, self.info.last - 60))
+            self.player = film.watch(self.info.path, start, self.extra())
         except (film.Problem, OSError, ValueError) as why:
             messagebox.showerror('Slippi Clips', str(why))
             return
         self.watch_button['text'] = 'Close replay'
-        self.status['text'] = 'Opening the replay. Use its seek bar, or the left and right arrow keys, to get to your moment.'
+        self.status['text'] = f'Skipping ahead to {slp.clock(start, self.info.limit)}…' if start > 0 else 'Opening the replay…'
 
     def mark(self, row):
         frame = self.player.look()[0] if self.player else None

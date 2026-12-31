@@ -11,7 +11,7 @@ Makes videos and GIFs of moments in Slippi replays with your overlays in them, s
 ## Make a clip
 
 1. **Pick a replay.** They're newest first. Type in Find to narrow them down by player, character, stage or date.
-2. **Pick a moment.** Each player has a column of their best combos, and clicking one sets the start and stop. Or type the times as they are on the game's clock, or click **Watch** and then **Start here** and **Stop here** as it plays.
+2. **Pick a moment.** Each player has a column of their best combos, and clicking one sets the start and stop. Or type the times as they are on the game's clock, or click **Watch**, which opens the replay at the start you have, and then **Start here** and **Stop here** as it plays.
 3. **Make clip.** You get a 1080p, 60 fps MP4 with sound, a GIF (480 wide, 25 fps), or both. **Save to…** changes where they go.
 
 **Add overlays…** turns on codes from your Slippi Gecko code list that you didn't have on in that game. One that uses the same hook as a code already in the replay replaces it.

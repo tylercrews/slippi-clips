@@ -183,8 +183,9 @@ class Player:
             self.process.wait(10)
 
 
-def watch(replay, extra=b''):
-    return Player('watch', WATCHING, replay, extra=extra)
+def watch(replay, start=0, extra=b''):
+    """Opens a replay at a frame, or with its countdown if that's the start of the game."""
+    return Player('watch', WATCHING, replay, start if start > 0 else slp.FIRST_FRAME, extra=extra)
 
 
 def _run(command, cancelled):
