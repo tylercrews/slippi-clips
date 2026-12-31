@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'src'))
+import app
 import combos
 import slp
 
@@ -84,6 +85,21 @@ class Replays(unittest.TestCase):
             path.write_text('[Gecko]\n$Off [Me]\n04000000 00000001 #note\n$On v2 (NTSC) [Me, You\n*note\n04000004 00000002\n'
                             '[Gecko_Enabled]\n$On v2 (NTSC)\n', encoding='utf-8')
             self.assertEqual([(name, code[-1], on) for name, code, on in slp.read_ini(path)], [('On v2 (NTSC)', 2, True), ('Off', 1, False)])
+
+
+class Names(unittest.TestCase):
+    def test_stamp(self):
+        path = Path('Game_20261229T212239.slp')
+        self.assertEqual(app.stamp(path, 11634, 480), '2026-12-29 21-22 at 4m46s')
+        self.assertEqual(app.stamp(path, 90, 0), '2026-12-29 21-22 at 0m01s')
+        self.assertEqual(app.stamp(path, -123, 480), '2026-12-29 21-22 at 8m00s')
+
+    def test_free_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'a.gif').touch()
+            self.assertEqual(app.free_name(folder, 'a', ['.mp4', '.gif']), [folder / 'a (2).mp4', folder / 'a (2).gif'])
+            self.assertEqual(app.free_name(folder, 'a', ['.mp4']), [folder / 'a.mp4'])
 
 
 class Combos(unittest.TestCase):

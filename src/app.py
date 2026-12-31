@@ -42,6 +42,12 @@ def played(path):
         return datetime.datetime.fromtimestamp(path.stat().st_mtime)
 
 
+def stamp(path, start, limit):
+    """What a clip's name starts with: when the game was played, and where in it the clip starts, on its clock."""
+    minutes, seconds = slp.clock(max(0, start), limit)[:-2].split(':')
+    return f'{played(path):%Y-%m-%d %H-%M} at {minutes}m{seconds}s'
+
+
 def free_name(folder, stem, kinds):
     """A name none of the clip's files would take from another clip."""
     number = 1
@@ -125,6 +131,17 @@ class App:
         self.hint = ttk.Label(clip, foreground='#555', wraplength=300, justify='left')
         self.hint.grid(row=0, column=6, rowspan=2, sticky='w', padx=(6, 0))
 
+        naming = ttk.Frame(clip)
+        naming.grid(row=2, column=0, columnspan=7, sticky='ew', pady=(10, 0))
+        naming.columnconfigure(3, weight=1)
+        ttk.Label(naming, text='Name').grid(row=0, column=0, padx=(0, 10))
+        self.stamped = tk.BooleanVar(value=self.settings.get('stamped', True))
+        ttk.Checkbutton(naming, text='Start with timestamp', variable=self.stamped, command=self.show_stamp).grid(row=0, column=1)
+        self.stamp_label = ttk.Label(naming, foreground='#555')
+        self.stamp_label.grid(row=0, column=2, padx=(10, 0))
+        self.name = tk.StringVar()
+        ttk.Entry(naming, textvariable=self.name).grid(row=0, column=3, sticky='ew', padx=(6, 0))
+
         self.extras = extras = ttk.LabelFrame(self.root, text="Add overlays you didn't have on (Ctrl+click for more than one)", padding=10)
         extras.grid(row=4, sticky='ew', padx=12)
         extras.grid_remove()
@@ -147,9 +164,6 @@ class App:
         self.video, self.gif = tk.BooleanVar(value=self.settings.get('video', True)), tk.BooleanVar(value=self.settings.get('gif', False))
         ttk.Checkbutton(save, text='Video (MP4)', variable=self.video).grid(row=0, column=0)
         ttk.Checkbutton(save, text='GIF', variable=self.gif).grid(row=0, column=1, padx=10)
-        ttk.Label(save, text='Name').grid(row=0, column=2, padx=(6, 6))
-        self.name = tk.StringVar()
-        ttk.Entry(save, textvariable=self.name, width=34).grid(row=0, column=3)
         self.extras_button = ttk.Button(save, text='Add overlays…', command=self.toggle_extras)
         self.extras_button.grid(row=0, column=4, sticky='e')
         ttk.Button(save, text='Save to…', command=self.pick_folder).grid(row=0, column=5, padx=6)
@@ -330,9 +344,22 @@ class App:
             return
         self.times[row].set(slp.clock(max(0, min(frame, self.info.last)), self.info.limit))
 
+    def stamp(self):
+        """The name's timestamp, or nothing if it's off or there's no start yet."""
+        try:
+            if self.info and self.stamped.get():
+                return stamp(self.info.path, slp.frame_at(self.times[0].get(), self.info.limit), self.info.limit)
+        except ValueError:
+            pass
+        return ''
+
+    def show_stamp(self):
+        self.stamp_label['text'] = self.stamp()
+
     def show_length(self):
         if not self.info:
             return
+        self.show_stamp()
         try:
             start, end = self.frames()
             end = min(end, self.info.last)
@@ -398,7 +425,7 @@ class App:
             messagebox.showinfo('Slippi Clips', str(why))
             return
         self.close_player()
-        outs = free_name(self.folder, self.clean(self.name.get()) or 'Clip', kinds)
+        outs = free_name(self.folder, f"{self.stamp()} {self.clean(self.name.get()) or 'Clip'}".strip(), kinds)
         self.busy = True
         self.stop.clear()
         self.make_button['text'] = 'Cancel'
@@ -476,7 +503,8 @@ class App:
         self.stop.set()
         self.close_player()
         SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS.write_text(json.dumps(dict(folder=str(self.folder), video=self.video.get(), gif=self.gif.get())), encoding='utf-8')
+        SETTINGS.write_text(json.dumps(dict(folder=str(self.folder), video=self.video.get(), gif=self.gif.get(),
+                                            stamped=self.stamped.get())), encoding='utf-8')
         if self.busy:
             self.root.after(1500, self.root.destroy)  # For the filming Dolphin to be closed.
         else:
