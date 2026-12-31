@@ -2,7 +2,13 @@
 
 Makes videos and GIFs of moments in Slippi replays with your overlays in them, since it films the real game in Slippi's playback Dolphin. Windows only.
 
-Open `dist\Slippi Clips.exe`.
+## Install
+
+1. Install the [Slippi Launcher](https://slippi.gg), set your Melee ISO in its settings, and play a replay from it once.
+2. Install ffmpeg: in PowerShell, `winget install Gyan.FFmpeg`.
+3. Download `Slippi.Clips.exe` from [Releases](https://github.com/tylercrews/slippi-clips/releases) and open it. It isn't signed, so Windows may warn you about it.
+
+## Make a clip
 
 1. **Pick a replay.** They're newest first. Type in Find to narrow them down by player, character, stage or date.
 2. **Pick a moment.** Each player has a column of their best combos, and clicking one sets the start and stop. Or type the times as they are on the game's clock, or click **Watch** and then **Start here** and **Stop here** as it plays.
@@ -14,7 +20,6 @@ Open `dist\Slippi Clips.exe`.
 
 - Your replays and Slippi's own Dolphins are never changed. It uses its own copies in `%LOCALAPPDATA%\Slippi Clips`, which you can delete whenever the app is closed.
 - Replays from before Training Mode - Tyro Edition's overlay code fix (T14) crash playback. It repairs a temporary copy of those on its own, the way that project's `scripts/fix_replays.py` does.
-- It needs the Slippi Launcher with your Melee ISO set, and ffmpeg (`winget install Gyan.FFmpeg`).
 - GIFs get big fast. Keep them to a few seconds, or use the MP4.
 
 ## Combos
@@ -26,7 +31,7 @@ They follow Slippi's rule: a combo goes on until 45 frames after the last hitstu
     .\build.ps1                          # Makes the exe.
     python src\app.py                    # Runs it without building.
     python -m unittest discover tests    # The tests, which don't need Dolphin.
-    python src\film.py GAME.slp 7:43 7:39 clip.mp4 clip.gif
+    python src\film.py GAME.slp 7:43 7:39 clip.mp4 clip.gif    # The exe takes these too.
 
 - `src/slp.py` reads replays and their Gecko codes, `src/combos.py` finds combos, `src/film.py` runs Dolphin and ffmpeg, and `src/app.py` is the window.
 - Playback Dolphin has to be set just so to record every frame, in the right shape. The reasons are in the comments in `src/film.py`.

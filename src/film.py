@@ -270,7 +270,7 @@ def film(replay, start, end, outs, extra=b'', progress=lambda part, text: None, 
     return outs
 
 
-if __name__ == '__main__':
+def main():
     if len(sys.argv) < 5:
         raise SystemExit(__doc__)
     limit = slp.read_info(sys.argv[1]).limit
@@ -280,3 +280,7 @@ if __name__ == '__main__':
     except Problem as why:
         raise SystemExit(str(why))
     print(f'Saved in {time.time() - began:.0f} seconds')
+
+
+if __name__ == '__main__':
+    main()
